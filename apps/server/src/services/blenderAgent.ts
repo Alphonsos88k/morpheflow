@@ -1,10 +1,15 @@
 import { generateText, isStepCount } from "ai";
-import type { AgentStep, BlenderRunResponse } from "@morpheflow/spec";
+import type { AgentStep, BlenderRunRequest, BlenderRunResponse } from "@morpheflow/spec";
 import { AppError } from "../lib/errors.ts";
 import { blenderStatus } from "./blender.ts";
-import { loadRecipes, saveBlendVersion, withMcpClient } from "./blenderMcp.ts";
+import {
+  captureViewportScreenshot,
+  loadRecipes,
+  saveBlendVersion,
+  withMcpClient,
+} from "./blenderMcp.ts";
 import { recordUsage } from "./cost.ts";
-import { modelForTask } from "./llm.ts";
+import { resolveTaskModel } from "./llm.ts";
 import { sessionDir } from "./sessions.ts";
 import { getSettings } from "./settingsStore.ts";
 import { loadSystemPrompt } from "./systemPrompts.ts";
@@ -12,42 +17,99 @@ import { loadSystemPrompt } from "./systemPrompts.ts";
 /** Longest tool-input preview shown in the live log. */
 const SUMMARY_LENGTH = 120;
 
+let activeController: AbortController | null = null;
+
 /**
- * Runs the Blender agent: saves a .blend backup, then lets the LLM call blender-mcp tools
- * until it's done or hits the step budget.
- * @param prompt - What the user wants built.
- * @param sessionId - Session whose folder gets the backup.
- * @returns The tool calls made (for the log), the agent's final message, token usage, and the backup path.
+ * Whether a Blender agent build or iterate run is currently executing.
+ * @returns True while an active run has not completed or aborted.
  */
-export async function runBlenderAgent(
-  prompt: string,
-  sessionId: string,
-): Promise<BlenderRunResponse> {
-  if ((await blenderStatus()) !== "up")
-    throw new AppError("Blender isn't running or the MCP addon isn't started.", 503);
-  const choice = getSettings().llm.tasks.blenderAgent;
-  if (!choice) throw new AppError("No model configured for the Blender agent.");
-  const model = modelForTask("blenderAgent");
+export function isBlenderAgentRunning(): boolean {
+  return activeController !== null;
+}
 
-  const blendVersion = await saveBlendVersion(sessionDir(sessionId));
-  await loadRecipes();
+/**
+ * Stops the currently running Blender agent loop, if any.
+ * @returns True if an active run was signaled to stop, false if idle.
+ */
+export function stopBlenderAgent(): boolean {
+  if (!activeController) return false;
+  activeController.abort();
+  return true;
+}
 
-  const result = await withMcpClient(async (client) =>
-    generateText({
-      model,
-      system: loadSystemPrompt("blender_agent"),
-      prompt,
-      tools: await client.tools(),
-      stopWhen: isStepCount(getSettings().blender.stepBudget),
-    }),
-  );
+/** Builds structured input data for the Blender agent (instructions live in `blender_agent.md`). */
+function buildAgentPrompt(request: BlenderRunRequest): string {
+  const parts = [`Mode: ${request.mode}`, `Request: ${request.prompt}`];
+  if (request.scene) parts.push(`Scene Spec:\n${JSON.stringify(request.scene, null, 2)}`);
+  if (request.buildPlan?.trim() && request.mode === "build") {
+    parts.push(`Approved Build Plan:\n${request.buildPlan.trim()}`);
+  }
+  return parts.join("\n\n");
+}
 
-  const steps: AgentStep[] = result.steps.flatMap((step) =>
+/** Summarizes MCP tool calls from an AI SDK result for the live UI log. */
+function collectAgentSteps(
+  steps: { toolCalls: { toolName: string; input: unknown }[] }[],
+): AgentStep[] {
+  return steps.flatMap((step) =>
     step.toolCalls.map((call) => ({
       tool: call.toolName,
       summary: JSON.stringify(call.input).slice(0, SUMMARY_LENGTH),
     })),
   );
-  const usage = recordUsage("blenderAgent", choice.provider, choice.model, result.totalUsage);
-  return { steps, finalText: result.text, usage, blendVersion };
+}
+
+/**
+ * Runs the Blender agent: saves a .blend backup, lets the LLM call blender-mcp tools until done
+ * or stopped, and captures a viewport preview screenshot.
+ * @param request - Prompt, session ID, Scene Spec, optional build plan, and build/iterate mode.
+ * @returns Tool log, final summary, token usage, backup path, and viewport screenshot.
+ * @throws AppError when Blender is offline, another run is active, or the run is stopped.
+ */
+export async function runBlenderAgent(request: BlenderRunRequest): Promise<BlenderRunResponse> {
+  if (activeController) throw new AppError("A Blender agent run is already in progress.", 409);
+  const controller = new AbortController();
+  activeController = controller;
+
+  try {
+    if ((await blenderStatus()) !== "up")
+      throw new AppError("Blender isn't running or the MCP addon isn't started.", 503);
+    if (controller.signal.aborted) throw new AppError("Blender run stopped.", 409);
+
+    const { model, choice } = resolveTaskModel("blenderAgent");
+    const folder = sessionDir(request.sessionId);
+    const blendVersion = await saveBlendVersion(folder);
+    await loadRecipes();
+    const tools = await withMcpClient((client) => client.tools());
+    if (controller.signal.aborted) throw new AppError("Blender run stopped.", 409);
+
+    const result = await generateText({
+      model,
+      system: loadSystemPrompt("blender_agent"),
+      prompt: buildAgentPrompt(request),
+      tools,
+      stopWhen: isStepCount(getSettings().blender.stepBudget),
+      abortSignal: controller.signal,
+    });
+    if (controller.signal.aborted) throw new AppError("Blender run stopped.", 409);
+
+    const screenshot = await captureViewportScreenshot(folder);
+    if (controller.signal.aborted) throw new AppError("Blender run stopped.", 409);
+
+    const usage = recordUsage("blenderAgent", choice.provider, choice.model, result.totalUsage);
+    return {
+      steps: collectAgentSteps(result.steps),
+      finalText: result.text,
+      usage,
+      blendVersion,
+      screenshot,
+    };
+  } catch (err) {
+    if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+      throw new AppError("Blender run stopped.", 409);
+    }
+    throw err;
+  } finally {
+    if (activeController === controller) activeController = null;
+  }
 }

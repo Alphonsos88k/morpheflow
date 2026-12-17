@@ -4,8 +4,7 @@ import type { LlmTask, UsageEntry } from "@morpheflow/spec";
 import type { SystemPromptName } from "../constants/systemPrompts.ts";
 import { AppError } from "../lib/errors.ts";
 import { recordUsage } from "./cost.ts";
-import { modelForTask } from "./llm.ts";
-import { getSettings } from "./settingsStore.ts";
+import { resolveTaskModel } from "./llm.ts";
 import { loadSystemPrompt } from "./systemPrompts.ts";
 
 /**
@@ -43,9 +42,7 @@ export interface GenerateJsonOptions<S extends z.ZodType> {
 export async function generateJson<S extends z.ZodType>(
   options: GenerateJsonOptions<S>,
 ): Promise<{ data: z.infer<S>; usage: UsageEntry[] }> {
-  const choice = getSettings().llm.tasks[options.task];
-  if (!choice) throw new AppError(`No model configured for task "${options.task}".`);
-  const model = modelForTask(options.task);
+  const { model, choice } = resolveTaskModel(options.task);
   const prompt = loadSystemPrompt(options.prompt, options.vars);
   const usage: UsageEntry[] = [];
 

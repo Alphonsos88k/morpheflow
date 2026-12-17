@@ -1,6 +1,10 @@
 import type { ModelInfo } from "../types/models.ts";
 import type { Provider } from "./providers.ts";
 
+/** Supported image-model families for prompt formatting (designs.md §3.4). */
+export const MODEL_FAMILIES = ["SDXL", "Pony", "Illustrious", "Flux", "SD3.5"] as const;
+export type ModelFamily = (typeof MODEL_FAMILIES)[number];
+
 /**
  * Small built-in model lists, used until the full live lists are downloaded
  * (automatically once per app launch, or via "Refresh model lists"). Keep these short.

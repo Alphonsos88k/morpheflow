@@ -63,6 +63,7 @@ export function SettingsPanel() {
   const onSaveAndClose = async () => {
     if (await onSave()) setSettingsOpen(false);
   };
+  useKeybind(KEYBINDS.toggleSettings, close, open);
   useKeybind(KEYBINDS.saveSettings, () => void onSave(), open);
   useKeybind(KEYBINDS.saveAndCloseSettings, () => void onSaveAndClose(), open);
 

@@ -10,14 +10,16 @@ import { getSettings } from "./settingsStore.ts";
 const SAFE_ID = /^[a-zA-Z0-9-]{8,64}$/;
 
 /**
- * Folder for one session's files (session.json, images, .blend versions), created if missing.
+ * Folder for one session's files (session.json, images, .blend versions).
  * @param id - Session ID.
+ * @param create - Whether to create the folder if missing. Defaults to true.
+ * @returns Absolute folder path.
  * @throws AppError for IDs that aren't safe folder names.
  */
-export function sessionDir(id: string): string {
+export function sessionDir(id: string, create = true): string {
   if (!SAFE_ID.test(id)) throw new AppError("Invalid session ID.");
   const dir = path.join(fromRoot(getSettings().app.outputsDir), id);
-  fs.mkdirSync(dir, { recursive: true });
+  if (create) fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
@@ -38,7 +40,7 @@ export function saveSession(session: unknown): Session {
  * @param id - Session ID.
  */
 export function loadSession(id: string): Session {
-  const file = path.join(sessionDir(id), SESSION_FILE);
+  const file = path.join(sessionDir(id, false), SESSION_FILE);
   if (!fs.existsSync(file)) throw new AppError("Session not found.", 404);
   return SessionSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
 }

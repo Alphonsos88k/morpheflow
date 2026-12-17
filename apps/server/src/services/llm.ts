@@ -44,13 +44,27 @@ export function createModel(provider: Provider, modelId: string): LanguageModel 
 }
 
 /**
- * The model the user picked for one kind of job.
+ * The model and provider choice configured for one kind of job.
  * @param task - Which job (e.g. "blenderAgent").
+ * @returns Configured choice plus the constructed AI SDK LanguageModel.
+ * @throws AppError when the task or its provider's key is unconfigured.
  */
-export function modelForTask(task: LlmTask): LanguageModel {
+export function resolveTaskModel(task: LlmTask): {
+  model: LanguageModel;
+  choice: { provider: Provider; model: string };
+} {
   const choice = getSettings().llm.tasks[task];
   if (!choice) throw new AppError(`No model configured for task "${task}".`);
-  return createModel(choice.provider, choice.model);
+  return { model: createModel(choice.provider, choice.model), choice };
+}
+
+/**
+ * The model the user picked for one kind of job.
+ * @param task - Which job (e.g. "blenderAgent").
+ * @returns Configured AI SDK LanguageModel.
+ */
+export function modelForTask(task: LlmTask): LanguageModel {
+  return resolveTaskModel(task).model;
 }
 
 /**

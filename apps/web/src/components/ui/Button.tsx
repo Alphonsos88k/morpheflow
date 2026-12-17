@@ -40,7 +40,7 @@ export function Button({
     <button
       type="button"
       disabled={disabled || busy}
-      className={`inline-flex shrink-0 items-center font-medium whitespace-nowrap transition-[filter,border-color,color] duration-100 disabled:cursor-not-allowed disabled:opacity-50 ${soft ? "gap-2 rounded-lg px-4 py-2 text-sm" : SIZES[size]} ${VARIANTS[variant]} ${className}`}
+      className={`inline-flex shrink-0 items-center font-medium whitespace-nowrap transition-[filter,border-color,color,transform] duration-100 disabled:cursor-not-allowed disabled:opacity-50 ${soft ? "soft-bevel gap-2 px-4 py-2 text-sm" : `${SIZES[size]} active:translate-y-px`} ${VARIANTS[variant]} ${className}`}
       {...rest}
     >
       {busy ? "…" : children}

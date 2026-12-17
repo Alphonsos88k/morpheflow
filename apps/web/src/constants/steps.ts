@@ -5,4 +5,12 @@ import type { StepId } from "@morpheflow/spec";
  * "coming in Stage 3" placeholder but can still be visited and toggled.
  * Step names/order/defaults live in the shared package (STEP_DEFS).
  */
-export const READY_STEPS: ReadonlySet<StepId> = new Set<StepId>(["prompt", "comfy", "build"]);
+export const READY_STEPS: ReadonlySet<StepId> = new Set<StepId>([
+  "prompt",
+  "clarify",
+  "enhance",
+  "comfy",
+  "plan",
+  "build",
+  "iterate",
+]);

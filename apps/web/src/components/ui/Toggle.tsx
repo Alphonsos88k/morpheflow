@@ -4,16 +4,16 @@ export interface ToggleProps {
   label: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
-  /** Keyboard shortcut shown inside the pill, e.g. "Alt+2". */
+  /** Keyboard shortcut shown inside the switch, e.g. "Alt+C". */
   shortcut?: string;
   disabled?: boolean;
   /** Tooltip, e.g. why it's disabled. */
   title?: string;
-  /** Rounded, roomier pill for the deliberately soft areas (prompt box row). Default: square. */
+  /** Classic ~4px soft-bevel switch for the prompt box row. Default: square. */
   soft?: boolean;
 }
 
-/** Pill-shaped on/off switch used for step toggles. */
+/** On/off switch used for step and feature toggles. */
 export function Toggle({ label, checked, onChange, shortcut, disabled, title, soft }: ToggleProps) {
   return (
     <button
@@ -23,9 +23,9 @@ export function Toggle({ label, checked, onChange, shortcut, disabled, title, so
       disabled={disabled}
       title={title}
       onClick={() => onChange(!checked)}
-      className={`inline-flex items-center gap-2 border text-xs ${soft ? "rounded-full px-3.5 py-1.5" : "px-3 py-1"} transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-40 ${
-        checked ? "border-accent/60 bg-accent/10 text-fg" : "border-line text-muted hover:text-fg"
-      }`}
+      className={`inline-flex shrink-0 items-center gap-2 border text-xs whitespace-nowrap transition-[background-color,border-color,color,transform,box-shadow] duration-100 disabled:cursor-not-allowed disabled:opacity-40 ${
+        soft ? "soft-bevel px-3.5 py-1.5" : "px-3 py-1 active:translate-y-px"
+      } ${checked ? "border-accent/60 bg-accent/10 text-fg" : "border-line text-muted hover:text-fg"}`}
     >
       <span className={`size-1.5 rounded-full ${checked ? "bg-accent" : "bg-line"}`} />
       {label}

@@ -15,6 +15,15 @@ const UsageEntrySchema = z.object({
 
 const StepStateSchema = z.object({ enabled: z.boolean(), status: z.enum(STEP_STATUSES) });
 
+const BuildStepEntrySchema = z.object({ tool: z.string(), summary: z.string() });
+
+const IterationEntrySchema = z.object({
+  instruction: z.string(),
+  summary: z.string(),
+  steps: z.array(BuildStepEntrySchema),
+  at: z.string(),
+});
+
 /**
  * Everything about one session, saved to `outputs/<id>/session.json` (designs.md §5.2).
  * Scene Spec is the shared data; `results` holds what steps produced.
@@ -30,11 +39,22 @@ export const SessionSchema = z.object({
   /** Furthest step index visited so far; "Next" can only go up to here. Older sessions default to 0. */
   maxReachedStep: z.number().int().min(0).default(0),
   results: z.object({
+    clarifyQuestions: z
+      .array(z.object({ question: z.string(), options: z.array(z.string()) }))
+      .default([]),
+    clarifySuggestions: z.array(z.object({ label: z.string(), change: z.string() })).default([]),
+    clarifyAnswers: z.record(z.string(), z.string()).default({}),
+    buildPlan: z.string().default(""),
+    buildPlanApproved: z.boolean().default(false),
+    autoApprovePlan: z.boolean().default(false),
     comfyImages: z.array(z.string()),
-    buildSteps: z.array(z.object({ tool: z.string(), summary: z.string() })),
+    buildSteps: z.array(BuildStepEntrySchema),
     buildText: z.string(),
+    viewportScreenshot: z.string().nullable().default(null),
     /** `.blend` backups saved before each AI run (newest last). */
     blendVersions: z.array(z.string()),
+    iterations: z.array(IterationEntrySchema).default([]),
+    iterateSuggestions: z.array(z.object({ label: z.string(), edit: z.string() })).default([]),
   }),
   usage: z.array(UsageEntrySchema),
 });
@@ -50,6 +70,7 @@ export interface SessionSummary {
 /**
  * A fresh session with default step toggles.
  * @param prompt - Starting idea; may be empty.
+ * @returns Initialized Session v1.
  */
 export function createSession(prompt = ""): Session {
   const now = new Date().toISOString();
@@ -66,7 +87,21 @@ export function createSession(prompt = ""): Session {
     steps,
     currentStep: "prompt" satisfies StepId,
     maxReachedStep: 0,
-    results: { comfyImages: [], buildSteps: [], buildText: "", blendVersions: [] },
+    results: {
+      clarifyQuestions: [],
+      clarifySuggestions: [],
+      clarifyAnswers: {},
+      buildPlan: "",
+      buildPlanApproved: false,
+      autoApprovePlan: false,
+      comfyImages: [],
+      buildSteps: [],
+      buildText: "",
+      viewportScreenshot: null,
+      blendVersions: [],
+      iterations: [],
+      iterateSuggestions: [],
+    },
     usage: [],
   };
 }
