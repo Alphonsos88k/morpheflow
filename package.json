@@ -8,7 +8,7 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "concurrently -n server,web -c cyan,magenta \"npm run dev -w @morpheflow/server\" \"npm run dev -w @morpheflow/web\"",
+    "dev": "concurrently -k -n server,web -c cyan,magenta \"npm run dev -w @morpheflow/server\" \"npm run dev -w @morpheflow/web\"",
     "build": "npm run build -w @morpheflow/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
