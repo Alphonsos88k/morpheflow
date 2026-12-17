@@ -1,5 +1,7 @@
 import { STEP_DEFS } from "@morpheflow/spec";
+import { toast } from "../../components/ui/toastStore.ts";
 import { KEYBINDS, goToStepCombo } from "../../constants/keybinds.ts";
+import { api, messageOf } from "../../lib/api.ts";
 import { launchService } from "../../lib/services.ts";
 import { useModelStore } from "../../stores/modelStore.ts";
 import { useSessionStore } from "../../stores/sessionStore.ts";
@@ -79,6 +81,19 @@ export function useCommands(): Command[] {
       group: "App",
       combo: KEYBINDS.toggleSettings,
       run: () => ui.setSettingsOpen(true),
+    },
+    {
+      id: "shutdown-server",
+      title: "Stop morpheFlow server",
+      group: "App",
+      run: () => {
+        void api
+          .post("/system/shutdown")
+          .then(() =>
+            toast({ kind: "info", message: "morpheFlow server stopped. You can close this tab." }),
+          )
+          .catch((err) => toast({ kind: "error", message: messageOf(err) }));
+      },
     },
     {
       id: "save",

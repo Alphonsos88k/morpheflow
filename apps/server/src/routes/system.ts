@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { PickPathRequestSchema, type PickPathResponse, type SetupStatus } from "@morpheflow/spec";
+import { log } from "../lib/logger.ts";
+import { resetMcpClient } from "../services/blenderMcp.ts";
 import { readCustomBackground } from "../services/customBackground.ts";
 import { pickPath } from "../services/pathPicker.ts";
 import { checkSetup } from "../services/setupCheck.ts";
@@ -18,4 +20,10 @@ export const systemRoutes = new Hono()
   .post("/pick-path", async (c) => {
     const request = PickPathRequestSchema.parse(await c.req.json());
     return c.json<PickPathResponse>({ path: await pickPath(request) });
+  })
+  .post("/shutdown", (c) => {
+    log.info("Shutting down morpheFlow server on user request.");
+    void resetMcpClient();
+    setTimeout(() => process.exit(0), 150);
+    return c.json({ ok: true });
   });
