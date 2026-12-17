@@ -24,13 +24,20 @@ export function PromptBox() {
         value={prompt}
         onChange={(e) => setPrompt(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
+          if (
+            e.key === "Enter" &&
+            !e.shiftKey &&
+            !e.ctrlKey &&
+            !e.metaKey &&
+            !e.altKey &&
+            !e.nativeEvent.isComposing
+          ) {
             e.preventDefault();
             submit();
           }
         }}
         placeholder="Describe a scene… e.g. anthro bipedal tiger man, minecraft dungeons look"
-        className="w-full resize-none rounded-xl border border-line bg-surface px-4 py-3 font-mono text-[15px] leading-relaxed placeholder:text-muted/60 focus:border-accent focus:outline-none"
+        className="soft-inset w-full resize-none border border-line bg-surface px-4 py-3 font-mono text-[15px] leading-relaxed placeholder:text-muted/60 focus:border-accent focus:outline-none"
       />
       <div className="flex flex-wrap items-center gap-2">
         <Toggle
@@ -38,7 +45,6 @@ export function PromptBox() {
           label="Clarify"
           checked={session.steps.clarify.enabled}
           onChange={() => toggleStep("clarify")}
-          title="Clarify questions arrive in Stage 3"
         />
         <Toggle
           soft

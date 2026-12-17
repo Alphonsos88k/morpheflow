@@ -19,7 +19,7 @@ export function StatusBar() {
   const health = useServiceStore((s) => s.health);
   return (
     <div
-      className="fixed top-14 right-4 z-40 flex h-10 items-center divide-x divide-line rounded-full border border-line bg-surface/80 px-2 shadow-lg backdrop-blur-sm [&>*]:px-3.5"
+      className="soft-bevel fixed top-14 right-4 z-40 flex h-10 items-center divide-x divide-line border border-line bg-surface/85 px-2 backdrop-blur-sm [&>*]:px-3.5"
       role="status"
       aria-label="Service status"
     >

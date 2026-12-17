@@ -44,9 +44,11 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+@layer base {
+  :focus-visible:not(.soft-inset) {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
 }
 
 /* Softly embossed key-hint text: faint dark edge above, faint light edge below. */
@@ -54,6 +56,37 @@ body {
   text-shadow:
     0 -1px 0 rgb(0 0 0 / 0.3),
     0 1px 0 rgb(255 255 255 / 0.08);
+}
+
+/* Pre-AI-era soft bevel for toggles, soft buttons, and the status pill (ui_style.md §2). */
+.soft-bevel {
+  border-radius: 4px;
+  background-image: linear-gradient(to bottom, rgb(255 255 255 / 0.05), rgb(0 0 0 / 0.14));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    0 2px 5px rgb(0 0 0 / 0.55);
+}
+
+button.soft-bevel:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow:
+    inset 0 1px 3px rgb(0 0 0 / 0.55),
+    0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+/* Slightly inset text surface with faint inner shadow and soft accent glow on focus (ui_style.md §2). */
+.soft-inset {
+  border-radius: 4px;
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.6),
+    0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+.soft-inset:focus {
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.6),
+    0 0 0 1px color-mix(in srgb, var(--color-accent) 45%, transparent),
+    0 0 14px -2px color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 
 /* Status light (StatusDot). `--led` is the light's color. Even sizes (16/8px) keep the light centered. */

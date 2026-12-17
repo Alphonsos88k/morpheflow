@@ -1,12 +1,17 @@
 import { Hono } from "hono";
-import { ComfyGenerateRequestSchema, type ComfyGenerateResponse } from "@morpheflow/spec";
-import { fetchComfyImage, generateImages, launchComfy } from "../services/comfy.ts";
+import {
+  ComfyGenerateRequestSchema,
+  type ComfyGenerateResponse,
+  type ComfyLorasResponse,
+} from "@morpheflow/spec";
+import { fetchComfyImage, generateImages, launchComfy, listComfyLoras } from "../services/comfy.ts";
 
 export const comfyRoutes = new Hono()
   .post("/launch", async (c) => {
     await launchComfy();
     return c.json({ ok: true });
   })
+  .get("/loras", async (c) => c.json<ComfyLorasResponse>({ loras: await listComfyLoras() }))
   .post("/generate", async (c) => {
     const request = ComfyGenerateRequestSchema.parse(await c.req.json());
     return c.json<ComfyGenerateResponse>({ images: await generateImages(request) });

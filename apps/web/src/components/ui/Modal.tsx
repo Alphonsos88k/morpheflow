@@ -49,8 +49,10 @@ export function Modal({
         onClose();
       }}
       onClick={(e) => e.target === ref.current && onClose()}
-      className={`m-auto w-full ${widthClass} animate-fade-in border border-line bg-surface p-0 text-fg shadow-[0_24px_64px_-16px_rgb(0_0_0/0.7)] ${
-        soft ? "overflow-hidden rounded-xl" : ""
+      className={`m-auto w-full ${widthClass} animate-fade-in border border-line bg-surface p-0 text-fg ${
+        soft
+          ? "overflow-hidden rounded shadow-[inset_0_1px_0_rgb(255_255_255/0.1),0_24px_64px_-16px_rgb(0_0_0/0.75)]"
+          : "shadow-[0_24px_64px_-16px_rgb(0_0_0/0.7)]"
       }`}
     >
       {open && (

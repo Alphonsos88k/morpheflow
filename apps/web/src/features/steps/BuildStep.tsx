@@ -1,34 +1,73 @@
-import { Button, Card } from "../../components/ui/index.ts";
+import { Button, Card, Kbd } from "../../components/ui/index.ts";
+import { KEYBINDS, keyLabel } from "../../constants/keybinds.ts";
 import { useSessionStore } from "../../stores/sessionStore.ts";
-import { runBuildStep } from "../run/runPipeline.ts";
+import {
+  isBlenderRunning,
+  runBuildStep,
+  stopBlenderRun,
+  undoBlenderRun,
+} from "../run/runPipeline.ts";
 
-/** Step 7: the Blender agent's log and summary, plus the .blend backups made before each run. */
+/** Step 7: the Blender agent's log, viewport preview, build plan reference, and .blend backups. */
 export function BuildStep() {
-  const { session } = useSessionStore();
+  const { session, goTo } = useSessionStore();
   const { status } = session.steps.build;
-  const { buildSteps, buildText, blendVersions } = session.results;
+  const { buildPlan, buildPlanApproved, buildSteps, buildText, blendVersions, viewportScreenshot } =
+    session.results;
+  const blendRunning = isBlenderRunning(session.steps);
+  const hasBuild = Boolean(buildText || buildSteps.length > 0 || status === "done");
 
   return (
     <Card
       title="Blender build"
       actions={
-        <Button
-          onClick={() => void runBuildStep()}
-          busy={status === "running"}
-          disabled={!session.scene.prompt.trim()}
-        >
-          {buildText ? "Build again" : "Build"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {blendVersions.length > 0 && (
+            <Button size="sm" onClick={() => void undoBlenderRun()} disabled={blendRunning}>
+              Undo <Kbd>{keyLabel(KEYBINDS.undoBlend)}</Kbd>
+            </Button>
+          )}
+          {blendRunning ? (
+            <Button size="sm" onClick={() => void stopBlenderRun()}>
+              Stop <Kbd>{keyLabel(KEYBINDS.stopRun)}</Kbd>
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant={hasBuild ? "subtle" : "primary"}
+              onClick={() => void runBuildStep()}
+              disabled={!session.scene.prompt.trim()}
+            >
+              {hasBuild ? "Build again" : "Build"}
+            </Button>
+          )}
+          {hasBuild && !blendRunning && (
+            <Button size="sm" variant="primary" onClick={() => goTo("iterate")}>
+              Open Iterate →
+            </Button>
+          )}
+        </div>
       }
     >
       {status === "outdated" && (
-        <p className="text-xs text-warn">The prompt changed since this build.</p>
+        <p className="text-xs text-warn">The prompt or build plan changed since this build.</p>
       )}
-      {status === "running" && (
-        <p className="text-sm text-muted">The agent is working in Blender…</p>
+      {blendRunning && <p className="text-sm text-muted">The agent is working in Blender…</p>}
+      {!hasBuild && !blendRunning && <p className="text-sm text-muted">Nothing built yet.</p>}
+      {buildPlan && (
+        <details className="border border-line bg-bg/40 px-3 py-2 text-xs text-muted">
+          <summary className="cursor-pointer font-medium text-fg/80">
+            {buildPlanApproved ? "Approved build plan" : "Build plan (draft)"}
+          </summary>
+          <pre className="mt-2 font-mono text-[11px] whitespace-pre-wrap">{buildPlan}</pre>
+        </details>
       )}
-      {!buildText && status !== "running" && (
-        <p className="text-sm text-muted">Nothing built yet.</p>
+      {viewportScreenshot && (
+        <img
+          src={viewportScreenshot}
+          alt="Blender viewport preview"
+          className="w-full border border-line"
+        />
       )}
       {buildSteps.length > 0 && (
         <ol className="flex flex-col gap-1 font-mono text-xs text-muted">

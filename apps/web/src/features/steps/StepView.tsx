@@ -4,13 +4,21 @@ import { useSessionStore } from "../../stores/sessionStore.ts";
 import { PromptBox } from "../prompt/PromptBox.tsx";
 import { StepNav } from "../stepper/StepNav.tsx";
 import { BuildStep } from "./BuildStep.tsx";
+import { ClarifyStep } from "./ClarifyStep.tsx";
 import { ComfyStep } from "./ComfyStep.tsx";
+import { EnhanceStep } from "./EnhanceStep.tsx";
+import { IterateStep } from "./IterateStep.tsx";
+import { PlanStep } from "./PlanStep.tsx";
 
 /** Screens for steps that exist so far. Adding a step = add its component here (+ READY_STEPS). */
 const VIEWS: Partial<Record<StepId, () => React.JSX.Element>> = {
   prompt: PromptBox,
+  clarify: ClarifyStep,
+  enhance: EnhanceStep,
   comfy: ComfyStep,
+  plan: PlanStep,
   build: BuildStep,
+  iterate: IterateStep,
 };
 
 /** Shows the current step's screen, or a placeholder for steps coming in Stage 3. */

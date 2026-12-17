@@ -11,6 +11,7 @@ import { llmRoutes } from "./routes/llm.ts";
 import { sessionRoutes } from "./routes/sessions.ts";
 import { settingsRoutes } from "./routes/settings.ts";
 import { systemRoutes } from "./routes/system.ts";
+import { workflowRoutes } from "./routes/workflow.ts";
 import { refreshModelCatalog } from "./services/modelCatalog.ts";
 import { getSettings } from "./services/settingsStore.ts";
 
@@ -31,7 +32,8 @@ const app = new Hono()
   .route("/comfy", comfyRoutes)
   .route("/blender", blenderRoutes)
   .route("/sessions", sessionRoutes)
-  .route("/system", systemRoutes);
+  .route("/system", systemRoutes)
+  .route("/workflow", workflowRoutes);
 
 // Every failure reaches the browser as { error: "readable message" }; unexpected ones are logged with a stack.
 app.onError((err, c) => {
@@ -41,6 +43,8 @@ app.onError((err, c) => {
   }
   if (err instanceof ZodError)
     return c.json<ApiError>({ error: err.issues.map((i) => i.message).join("; ") }, 400);
+  if (err instanceof SyntaxError)
+    return c.json<ApiError>({ error: "Invalid JSON in request body." }, 400);
   log.error(`${c.req.method} ${c.req.path} failed`, err);
   return c.json<ApiError>({ error: errorMessage(err) }, 500);
 });

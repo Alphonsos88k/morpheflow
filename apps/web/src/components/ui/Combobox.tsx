@@ -1,4 +1,12 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+} from "react";
 
 export interface ComboboxOption {
   value: string;
@@ -54,6 +62,7 @@ export function Combobox({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [openUp, setOpenUp] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const matches = useMemo(() => {
@@ -65,6 +74,15 @@ export function Combobox({
       : options;
   }, [options, query]);
   const visible = matches.slice(0, MAX_VISIBLE);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Node && !wrapperRef.current?.contains(e.target)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
 
   const openList = () => {
     const input = inputRef.current;
@@ -79,12 +97,19 @@ export function Combobox({
     setOpen(false);
   };
 
+  const onBlur = (e: FocusEvent<HTMLDivElement>) => {
+    if (e.relatedTarget instanceof Node && wrapperRef.current?.contains(e.relatedTarget)) return;
+    // Keep open when clicking scrollbar/container inside wrapper (relatedTarget is null).
+    if (e.relatedTarget !== null) setOpen(false);
+  };
+
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (!open && e.key === "ArrowDown") return openList();
     if (!open) return;
-    if (e.key === "ArrowDown") setActive((i) => Math.min(i + 1, visible.length - 1));
+    if (e.key === "ArrowDown") setActive((i) => Math.min(i + 1, Math.max(0, visible.length - 1)));
     else if (e.key === "ArrowUp") setActive((i) => Math.max(i - 1, 0));
-    else if (e.key === "Enter" && visible[active]) pick(visible[active]);
+    else if (e.key === "Enter" && !e.shiftKey && visible[active]) pick(visible[active]);
     else if (e.key === "Escape") setOpen(false);
     else return;
     // Handled here: keep Enter/Esc from also closing the dialog or saving.
@@ -93,32 +118,34 @@ export function Combobox({
   };
 
   return (
-    <label className="relative flex flex-col gap-1.5 text-sm">
-      {label && <span className="text-[13px] font-medium text-muted">{label}</span>}
-      <input
-        ref={inputRef}
-        role="combobox"
-        aria-label={ariaLabel ?? label}
-        aria-expanded={open}
-        aria-controls={listId}
-        value={value}
-        placeholder={placeholder}
-        onFocus={openList}
-        onClick={() => !open && openList()}
-        onBlur={() => setOpen(false)}
-        onChange={(e) => {
-          onChange(e.target.value);
-          setQuery(e.target.value);
-          setActive(0);
-          setOpen(true);
-        }}
-        onKeyDown={onKeyDown}
-        className="border border-line bg-surface px-2.5 py-1.5 font-mono text-[13px] text-fg placeholder:text-muted/60 focus:border-accent focus:outline-none"
-      />
+    <div ref={wrapperRef} onBlur={onBlur} className="relative flex flex-col gap-1.5 text-sm">
+      <label className="flex flex-col gap-1.5">
+        {label && <span className="text-[13px] font-medium text-muted">{label}</span>}
+        <input
+          ref={inputRef}
+          role="combobox"
+          aria-label={ariaLabel ?? label}
+          aria-expanded={open}
+          aria-controls={listId}
+          value={value}
+          placeholder={placeholder}
+          onFocus={openList}
+          onClick={() => !open && openList()}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setQuery(e.target.value);
+            setActive(0);
+            setOpen(true);
+          }}
+          onKeyDown={onKeyDown}
+          className="border border-line bg-surface px-2.5 py-1.5 font-mono text-[13px] text-fg placeholder:text-muted/60 focus:border-accent focus:outline-none"
+        />
+      </label>
       {open && visible.length > 0 && (
         <ul
           id={listId}
           role="listbox"
+          tabIndex={-1}
           className={`absolute z-50 max-h-64 ${openUp ? "bottom-full mb-1" : "top-full mt-1"} w-full animate-fade-in overflow-y-auto border border-line bg-surface-2 py-1 shadow-xl`}
         >
           {visible.map((o, i) => (
@@ -126,7 +153,6 @@ export function Combobox({
               key={o.value}
               role="option"
               aria-selected={i === active}
-              // mousedown (not click) so the input doesn't blur and close the list first.
               onMouseDown={(e) => {
                 e.preventDefault();
                 pick(o);
@@ -148,6 +174,6 @@ export function Combobox({
         </ul>
       )}
       {hint && <span className="text-xs text-muted/80">{hint}</span>}
-    </label>
+    </div>
   );
 }

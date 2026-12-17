@@ -7,11 +7,14 @@ export const KEYBINDS = {
   toggleSettings: "ctrl+,",
   saveSettings: "ctrl+enter",
   saveAndCloseSettings: "ctrl+shift+enter",
+  confirmStep: "ctrl+enter",
   saveSession: "ctrl+s",
   prevStep: "alt+arrowleft",
   nextStep: "alt+arrowright",
   toggleComfy: "alt+c",
   toggleRail: "ctrl+b",
+  stopRun: "escape",
+  undoBlend: "ctrl+z",
 } as const;
 
 /** Alt+1 … Alt+9 jump to step 1 … 9. */
@@ -22,6 +25,7 @@ const KEY_NAMES: Record<string, string> = {
   arrowright: "→",
   arrowup: "↑",
   arrowdown: "↓",
+  escape: "Esc",
 };
 
 /**

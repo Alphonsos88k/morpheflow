@@ -1,90 +1,250 @@
-import type { BlenderRunResponse, ComfyGenerateResponse } from "@morpheflow/spec";
-import { toast, type ToastAction } from "../../components/ui/toastStore.ts";
-import { api, isServiceDown, messageOf } from "../../lib/api.ts";
-import { toastServiceDown, type LaunchableService } from "../../lib/services.ts";
+import type {
+  BuildPlanResponse,
+  ClarifyResponse,
+  ComfyGenerateResponse,
+  EnhanceResponse,
+  Session,
+} from "@morpheflow/spec";
+import { api } from "../../lib/api.ts";
 import { useSessionStore } from "../../stores/sessionStore.ts";
+import { isBlenderRunning, runBuildStep } from "./blenderRun.ts";
+import { reportAiFailure, reportServiceFailure, skipStep } from "./runErrors.ts";
+
+export {
+  isBlenderRunning,
+  runBuildStep,
+  runIterateStep,
+  runSuggestionsStep,
+  stopBlenderRun,
+  undoBlenderRun,
+} from "./blenderRun.ts";
 
 const store = () => useSessionStore.getState();
 
-/**
- * Reports a failed part with the right buttons: Launch when its service is down, always Retry,
- * and Skip when the part is optional.
- * @param err - What went wrong.
- * @param service - Service the part talks to.
- * @param retry - Re-runs just this part.
- * @param skip - Turns the step off (optional steps only).
- */
-function reportFailure(
-  err: unknown,
-  service: LaunchableService,
-  retry: () => void,
-  skip?: () => void,
-): void {
-  const actions: ToastAction[] = [{ label: "Retry", onClick: retry }];
-  if (skip) actions.push({ label: "Skip", onClick: skip });
-  if (isServiceDown(err)) toastServiceDown(service, messageOf(err), actions);
-  else toast({ kind: "error", message: messageOf(err), actions });
-}
-
-/** Generates ComfyUI concept images for the current prompt (step 4). */
-export async function runComfyStep(): Promise<void> {
-  const { session, setStepStatus, setResults } = store();
-  setStepStatus("comfy", "running");
+/** Step 2: asks Clarify Q&As and twist suggestions for the raw prompt. */
+export async function runClarifyStep(): Promise<void> {
+  const { session, setStepStatus, setResults, addUsage } = store();
+  if (!session.scene.prompt.trim()) return;
+  const sessionId = session.id;
+  setStepStatus("clarify", "running");
   try {
-    const res = await api.post<ComfyGenerateResponse>("/comfy/generate", {
-      positive: session.scene.prompt,
+    const res = await api.post<ClarifyResponse>("/workflow/clarify", {
+      prompt: session.scene.prompt,
+      modelFamily: session.scene.modelFamily,
     });
-    setResults({ comfyImages: res.images });
-    setStepStatus("comfy", "done");
+    if (store().session.id !== sessionId) return;
+    setResults({
+      clarifyQuestions: res.data.questions,
+      clarifySuggestions: res.data.suggestions,
+      clarifyAnswers: {},
+    });
+    addUsage(res.usage);
+    setStepStatus("clarify", "done");
   } catch (err) {
-    setStepStatus("comfy", "error");
-    reportFailure(
+    if (store().session.id !== sessionId) return;
+    setStepStatus("clarify", "error");
+    reportAiFailure(
       err,
-      "comfy",
-      () => void runComfyStep(),
-      () => store().toggleStep("comfy"),
+      () => void runClarifyStep(),
+      () => skipStep("clarify", () => void confirmClarifyAndContinue()),
     );
   }
 }
 
-/** Runs the Blender agent on the current prompt (step 7). A .blend backup is saved first. */
-export async function runBuildStep(): Promise<void> {
-  const { session, setStepStatus, setResults, addUsage } = store();
-  setStepStatus("build", "running");
+/** Step 3: writes an image-generation prompt and Scene Spec summary from idea + answers. */
+export async function runEnhanceStep(): Promise<void> {
+  const { session, setStepStatus, updateScene, addUsage } = store();
+  if (!session.scene.prompt.trim()) return;
+  const sessionId = session.id;
+  setStepStatus("enhance", "running");
   try {
-    const res = await api.post<BlenderRunResponse>("/blender/run", {
+    const answers = session.results.clarifyQuestions
+      .map((q, i) => ({
+        question: q.question,
+        answer: session.results.clarifyAnswers[String(i)] ?? "",
+      }))
+      .filter((a) => a.answer.trim().length > 0);
+    const res = await api.post<EnhanceResponse>("/workflow/enhance", {
       prompt: session.scene.prompt,
-      sessionId: session.id,
+      answers,
+      modelFamily: session.scene.modelFamily,
     });
-    const versions = store().session.results.blendVersions;
-    setResults({
-      buildSteps: res.steps,
-      buildText: res.finalText,
-      blendVersions: res.blendVersion ? [...versions, res.blendVersion] : versions,
-    });
-    addUsage([res.usage]);
-    setStepStatus("build", "done");
+    const fresh = store().session;
+    if (fresh.id !== sessionId) return;
+    updateScene(
+      {
+        subject: res.data.scene.subject,
+        style: { label: res.data.scene.style, rules: fresh.scene.style?.rules ?? [] },
+        environment: res.data.scene.environment,
+        lighting: res.data.scene.lighting,
+        camera: res.data.scene.camera,
+        palette: res.data.scene.palette,
+        comfy: {
+          positive: res.data.positive,
+          negative: res.data.negative,
+          loras: fresh.scene.comfy?.loras ?? [],
+        },
+      },
+      "enhance",
+    );
+    addUsage(res.usage);
+    setStepStatus("enhance", "done");
   } catch (err) {
-    setStepStatus("build", "error");
-    reportFailure(err, "blender", () => void runBuildStep());
+    if (store().session.id !== sessionId) return;
+    setStepStatus("enhance", "error");
+    reportAiFailure(
+      err,
+      () => void runEnhanceStep(),
+      () => skipStep("enhance", () => void confirmEnhanceAndContinue()),
+    );
   }
 }
 
+/** Step 4: generates ComfyUI concept images using the enhanced prompt (or raw prompt fallback). */
+export async function runComfyStep(): Promise<void> {
+  const { session, setStepStatus, setResults } = store();
+  const positive = session.scene.comfy?.positive.trim() || session.scene.prompt;
+  if (!positive.trim()) return;
+  const sessionId = session.id;
+  setStepStatus("comfy", "running");
+  try {
+    const res = await api.post<ComfyGenerateResponse>("/comfy/generate", {
+      positive,
+      negative: session.scene.comfy?.negative ?? "",
+      loras: session.scene.comfy?.loras ?? [],
+    });
+    if (store().session.id !== sessionId) return;
+    setResults({ comfyImages: res.images });
+    setStepStatus("comfy", "done");
+  } catch (err) {
+    if (store().session.id !== sessionId) return;
+    setStepStatus("comfy", "error");
+    reportServiceFailure(
+      err,
+      "comfy",
+      () => void runComfyStep(),
+      () => skipStep("comfy", () => void confirmComfyAndContinue()),
+    );
+  }
+}
+
+/** Step 6: writes the Blender build plan from the current Scene Spec. */
+export async function runPlanStep(): Promise<void> {
+  const { session, setStepStatus, setBuildPlan, addUsage, goTo } = store();
+  if (!session.scene.prompt.trim()) return;
+  const sessionId = session.id;
+  setStepStatus("plan", "running");
+  try {
+    const res = await api.post<BuildPlanResponse>("/workflow/plan", { scene: session.scene });
+    if (store().session.id !== sessionId) return;
+    const autoApprove = store().session.results.autoApprovePlan && !isBlenderRunning();
+    setBuildPlan(res.plan, autoApprove);
+    addUsage([res.usage]);
+    setStepStatus("plan", "done");
+    if (autoApprove) {
+      goTo("build");
+      await runBuildStep();
+    }
+  } catch (err) {
+    if (store().session.id !== sessionId) return;
+    setStepStatus("plan", "error");
+    reportAiFailure(err, () => void runPlanStep());
+  }
+}
+
+/** Confirms Clarify (Step 2) and advances to Enhanced prompt, ComfyUI, or Build plan. */
+export async function confirmClarifyAndContinue(): Promise<void> {
+  const { session, setStepStatus, goTo } = store();
+  if (session.steps.clarify.enabled) setStepStatus("clarify", "done");
+  if (session.steps.enhance.enabled) {
+    goTo("enhance");
+    if (!session.scene.comfy?.positive || session.steps.enhance.status === "outdated") {
+      await runEnhanceStep();
+    }
+  } else if (session.steps.comfy.enabled) {
+    goTo("comfy");
+    if (session.results.comfyImages.length === 0 || session.steps.comfy.status === "outdated") {
+      await runComfyStep();
+    }
+  } else {
+    goTo("plan");
+    if (!session.results.buildPlan || session.steps.plan.status === "outdated") {
+      await runPlanStep();
+    }
+  }
+  await store().save();
+}
+
+/** Confirms Enhanced prompt (Step 3) and advances to ComfyUI (if enabled) or Build plan. */
+export async function confirmEnhanceAndContinue(): Promise<void> {
+  const { session, setStepStatus, goTo } = store();
+  if (session.steps.enhance.enabled) setStepStatus("enhance", "done");
+  if (session.steps.comfy.enabled) {
+    goTo("comfy");
+    if (session.results.comfyImages.length === 0 || session.steps.comfy.status === "outdated") {
+      await runComfyStep();
+    }
+  } else {
+    goTo("plan");
+    if (!session.results.buildPlan || session.steps.plan.status === "outdated") {
+      await runPlanStep();
+    }
+  }
+  await store().save();
+}
+
+/** Confirms ComfyUI (Step 4) and advances to Build plan, generating a plan if needed. */
+export async function confirmComfyAndContinue(): Promise<void> {
+  const { session, setStepStatus, goTo } = store();
+  if (session.steps.comfy.enabled && session.results.comfyImages.length > 0) {
+    setStepStatus("comfy", "done");
+  }
+  goTo("plan");
+  if (!session.results.buildPlan || session.steps.plan.status === "outdated") {
+    await runPlanStep();
+  }
+  await store().save();
+}
+
+/** Approves the Build Plan (Step 6), moves to Blender build, and starts building. */
+export async function approvePlanAndBuild(): Promise<void> {
+  const { session, setBuildPlan, setStepStatus, goTo } = store();
+  if (!session.scene.prompt.trim() || isBlenderRunning(session.steps)) return;
+  setBuildPlan(session.results.buildPlan, true);
+  setStepStatus("plan", "done");
+  goTo("build");
+  await store().save();
+  await runBuildStep();
+}
+
 /**
- * The Stage 2 pipeline from the prompt box: ComfyUI image (if that step is on) and the Blender
- * build run in parallel; the view moves to the Blender build step. Saves the session afterwards.
+ * Starts Workflow A from the Prompt box: moves to Clarify (or Enhanced prompt / ComfyUI / Build plan
+ * if earlier steps are switched off) and runs that step.
  */
 export async function runPipeline(): Promise<void> {
   const { session, setStepStatus, goTo } = store();
   if (!session.scene.prompt.trim()) return;
   setStepStatus("prompt", "done");
-  goTo("build");
-  const parts = [runBuildStep()];
-  if (session.steps.comfy.enabled) parts.push(runComfyStep());
-  await Promise.all(parts);
+  if (session.steps.clarify.enabled) {
+    goTo("clarify");
+    await runClarifyStep();
+  } else if (session.steps.enhance.enabled) {
+    goTo("enhance");
+    await runEnhanceStep();
+  } else if (session.steps.comfy.enabled) {
+    goTo("comfy");
+    await runComfyStep();
+  } else {
+    goTo("plan");
+    await runPlanStep();
+  }
   await store().save();
 }
 
-/** True while any pipeline step is running. */
-export const isRunning = (steps = store().session.steps) =>
+/**
+ * True while any pipeline step is running.
+ * @param steps - Step states map; defaults to current session steps.
+ * @returns Whether any step has status `"running"`.
+ */
+export const isRunning = (steps: Session["steps"] = store().session.steps): boolean =>
   Object.values(steps).some((s) => s.status === "running");
