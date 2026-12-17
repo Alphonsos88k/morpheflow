@@ -4,13 +4,16 @@ import { Button, Card, Kbd, Select, TextField } from "../../components/ui/index.
 import { KEYBINDS, keyLabel } from "../../constants/keybinds.ts";
 import { useSessionStore } from "../../stores/sessionStore.ts";
 import { confirmEnhanceAndContinue, isRunning, runEnhanceStep } from "../run/runPipeline.ts";
+import { CustomModelPicker, useCustomModelState } from "./CustomModelPicker.tsx";
 import { LoraEditor } from "./LoraEditor.tsx";
+import { PromptAssistPanel } from "./PromptAssistPanel.tsx";
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 
 /** Step 3: editable ComfyUI positive/negative prompt, LoRA strengths, and Scene Spec fields. */
 export function EnhanceStep() {
   const { session, updateScene, setStepStatus } = useSessionStore();
+  const { customMode, activeCustom } = useCustomModelState();
   const { status } = session.steps.enhance;
   const busy = isRunning(session.steps);
   const { scene } = session;
@@ -50,8 +53,14 @@ export function EnhanceStep() {
         <div className="flex flex-wrap items-center gap-2">
           <Select<ModelFamily>
             ariaLabel="Target image model family"
-            value={scene.modelFamily}
+            value={activeCustom?.modelFamily ?? scene.modelFamily}
             options={MODEL_FAMILIES}
+            disabled={customMode}
+            title={
+              customMode
+                ? "Base model family is locked to your selected Stability Matrix model"
+                : undefined
+            }
             onChange={onModelFamilyChange}
           />
           <Button
@@ -73,9 +82,21 @@ export function EnhanceStep() {
         </div>
       }
     >
+      <CustomModelPicker
+        fromStep="clarify"
+        onModelChange={() => {
+          if (comfy.positive && status === "done") setStepStatus("enhance", "outdated");
+        }}
+        caption={
+          activeCustom
+            ? `Stability Matrix active: prompts run on ${activeCustom.displayName} (base family ${activeCustom.modelFamily} locked).`
+            : undefined
+        }
+      />
+
       {status === "outdated" && (
         <p className="text-xs text-warn">
-          Your prompt, Clarify answers, or model family changed since this prompt was written.
+          Your prompt, Clarify answers, or model changed since this prompt was written.
         </p>
       )}
       {status === "running" && (
@@ -108,6 +129,8 @@ export function EnhanceStep() {
           className="soft-inset w-full resize-y border border-line bg-bg/60 px-3 py-2 font-mono text-xs leading-relaxed text-fg placeholder:text-muted/60 focus:border-accent focus:outline-none"
         />
       </label>
+
+      {customMode && <PromptAssistPanel modelFile={activeCustom?.fileName} />}
 
       <LoraEditor loras={comfy.loras} onChange={(loras) => setComfy({ loras })} />
 

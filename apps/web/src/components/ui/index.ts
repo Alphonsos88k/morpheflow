@@ -7,6 +7,7 @@ export * from "./ConfirmDialog.tsx";
 export * from "./ErrorBoundary.tsx";
 export * from "./Kbd.tsx";
 export * from "./Modal.tsx";
+export * from "./ModelCardSelect.tsx";
 export * from "./PathField.tsx";
 export * from "./Select.tsx";
 export * from "./StatusDot.tsx";

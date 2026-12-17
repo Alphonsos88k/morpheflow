@@ -1,5 +1,35 @@
-import { describe, expect, it, vi } from "vitest";
-import { fillWorkflow, listComfyLoras, splitBreakChunks, type ComfyWorkflow } from "./comfy.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const comfySettingsState = vi.hoisted(() => ({
+  url: "http://127.0.0.1:8188",
+  workingDir: "",
+  launchCommand: "",
+  checkpoint: "",
+  stabilityMatrixEnabled: false,
+  stabilityMatrixDir: "",
+}));
+
+vi.mock("./settingsStore.ts", () => ({
+  getSettings: () => ({ comfy: comfySettingsState }),
+  updateSettings: vi.fn(),
+}));
+
+import {
+  fillWorkflow,
+  findComfyLaunch,
+  listComfyLoras,
+  splitBreakChunks,
+  type ComfyWorkflow,
+} from "./comfy.ts";
+
+afterEach(() => {
+  comfySettingsState.workingDir = "";
+  comfySettingsState.launchCommand = "";
+  comfySettingsState.checkpoint = "";
+  comfySettingsState.stabilityMatrixEnabled = false;
+  comfySettingsState.stabilityMatrixDir = "";
+  vi.unstubAllGlobals();
+});
 
 const nodeMap = { positive: "6", negative: "7", sampler: "3", checkpoint: "4" };
 const template: ComfyWorkflow = {
@@ -119,12 +149,64 @@ describe("fillWorkflow", () => {
   it("names the missing node when the map doesn't fit the template", () => {
     expect(() => fillWorkflow(template, { ...nodeMap, positive: "99" }, empty)).toThrow(/"99"/);
   });
+
+  it("supports UNETLoader models and rejects GGUF files on CheckpointLoaderSimple", () => {
+    const unetTemplate: ComfyWorkflow = {
+      "3": { class_type: "KSampler", inputs: { seed: 0, model: ["4", 0], positive: ["6", 0] } },
+      "4": { class_type: "UNETLoader", inputs: { unet_name: "" } },
+      "5": { class_type: "DualCLIPLoader", inputs: {} },
+      "6": { class_type: "CLIPTextEncode", inputs: { text: "", clip: ["5", 0] } },
+      "7": { class_type: "CLIPTextEncode", inputs: { text: "", clip: ["5", 0] } },
+    };
+    const filled = fillWorkflow(unetTemplate, nodeMap, {
+      positive: "fox",
+      negative: "",
+      seed: 12,
+      checkpoint: "flux.gguf",
+      loras: [{ name: "style.safetensors", strength: 0.8 }],
+    });
+    expect(filled["4"]?.inputs.unet_name).toBe("flux.gguf");
+    expect(filled["lora_1"]?.class_type).toBe("LoraLoaderModelOnly");
+    expect(() =>
+      fillWorkflow(template, nodeMap, {
+        positive: "fox",
+        negative: "",
+        seed: 1,
+        checkpoint: "flux.gguf",
+      }),
+    ).toThrow(/UNETLoader/);
+  });
+});
+
+describe("findComfyLaunch", () => {
+  it("uses explicit launchCommand when set in Settings", () => {
+    comfySettingsState.launchCommand = "run_custom.bat";
+    comfySettingsState.workingDir = "C:\\Comfy";
+    expect(findComfyLaunch()).toEqual({ command: "run_custom.bat", cwd: "C:\\Comfy" });
+  });
 });
 
 describe("listComfyLoras", () => {
   it("returns empty array when ComfyUI is unreachable", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")));
     await expect(listComfyLoras()).resolves.toEqual([]);
-    vi.unstubAllGlobals();
+  });
+
+  it("deduplicates Windows backslash and POSIX slash LoRA paths", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            LoraLoader: {
+              input: {
+                required: { lora_name: [["styles\\ink.safetensors", "styles/ink.safetensors"]] },
+              },
+            },
+          }),
+      }),
+    );
+    await expect(listComfyLoras()).resolves.toEqual(["styles\\ink.safetensors"]);
   });
 });

@@ -37,11 +37,23 @@ export const SuggestionsRequestSchema = z.object({
 });
 export type SuggestionsRequest = z.infer<typeof SuggestionsRequestSchema>;
 
+/** Body of POST /api/workflow/prompt-assist. */
+export const PromptAssistRequestSchema = z.object({
+  prompt: NonEmptyString,
+  customCheckpoint: NonEmptyString,
+  modelFamily: z.enum(MODEL_FAMILIES).default("SDXL"),
+  currentPositive: z.string().default(""),
+  currentNegative: z.string().default(""),
+});
+/** Validated request payload for POST /api/workflow/prompt-assist. */
+export type PromptAssistRequest = z.infer<typeof PromptAssistRequestSchema>;
+
 /** Body of POST /api/comfy/generate. */
 export const ComfyGenerateRequestSchema = z.object({
   positive: NonEmptyString,
   negative: z.string().default(""),
   loras: z.array(LoraSpecSchema).default([]),
+  checkpoint: z.string().optional(),
 });
 export type ComfyGenerateRequest = z.infer<typeof ComfyGenerateRequestSchema>;
 

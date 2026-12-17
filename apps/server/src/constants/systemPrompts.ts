@@ -10,5 +10,6 @@ export const SYSTEM_PROMPT_NAMES = [
   "blender_agent",
   "suggestions",
   "comfy_suggestor",
+  "prompt_assist",
 ] as const;
 export type SystemPromptName = (typeof SYSTEM_PROMPT_NAMES)[number];

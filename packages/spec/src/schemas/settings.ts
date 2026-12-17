@@ -49,6 +49,12 @@ export const SettingsSchema = z.object({
     checkpoint: z.string(),
     /** Version found by the setup check (read-only in the UI); "" = unknown. */
     detectedVersion: z.string(),
+    /** Enable 3rdparty/stability_matrix adapter for ComfyUI + custom model discovery. */
+    stabilityMatrixEnabled: z.boolean().default(false),
+    /** Custom Stability Matrix folder (root or Data); "" = auto-detect across PC / SSDs. */
+    stabilityMatrixDir: z.string().default(""),
+    /** Enable Civitai SFW Prompt Assist when selecting custom models. */
+    promptAssistEnabled: z.boolean().default(false),
   }),
   blender: z.object({
     exePath: z.string(),

@@ -4,6 +4,7 @@ import { generateText } from "ai";
 import {
   ClarifyOutputSchema,
   EnhanceOutputSchema,
+  PromptAssistOutputSchema,
   SuggestionsOutputSchema,
   type BuildPlanRequest,
   type BuildPlanResponse,
@@ -11,11 +12,15 @@ import {
   type ClarifyResponse,
   type EnhanceRequest,
   type EnhanceResponse,
+  type PromptAssistRequest,
+  type PromptAssistResponse,
+  type RecommendedComfySettings,
   type SuggestionsRequest,
   type SuggestionsResponse,
 } from "@morpheflow/spec";
 import { fromRoot } from "../lib/paths.ts";
 import { generateJson } from "./aiJson.ts";
+import { getCivitaiSfwAssist } from "./civitaiAssist.ts";
 import { recordUsage } from "./cost.ts";
 import { resolveTaskModel } from "./llm.ts";
 import { getSettings } from "./settingsStore.ts";
@@ -87,6 +92,54 @@ export async function runClarify(request: ClarifyRequest): Promise<ClarifyRespon
     prompt: "clarify",
     vars: { prompt: request.prompt, target_model_family: request.modelFamily },
     schema: ClarifyOutputSchema,
+  });
+  return { data, usage };
+}
+
+const formatRecommendedSummary = (rec: RecommendedComfySettings): string =>
+  [
+    rec.sampler ? `Sampler: ${rec.sampler}` : null,
+    rec.steps ? `Steps: ${rec.steps}` : null,
+    rec.cfgScale ? `CFG: ${rec.cfgScale}` : null,
+    rec.resolution ? `Size: ${rec.resolution}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ") || "None";
+
+/**
+ * Step 3 (Prompt Assist): tunes positive/negative prompts and sampler settings for a selected
+ * custom model using its sidecar notes and Civitai SFW reference examples.
+ * @param request - User idea, selected custom checkpoint, model family fallback, and prompt drafts.
+ * @returns Adapted prompt JSON and token usage.
+ */
+export async function runPromptAssist(request: PromptAssistRequest): Promise<PromptAssistResponse> {
+  const assist = await getCivitaiSfwAssist(request.customCheckpoint);
+  const model = assist.model;
+  const examples =
+    assist.examples
+      .slice(0, 4)
+      .map(
+        (ex, i) =>
+          `Example ${i + 1} (${ex.sampler ?? "default"}, ${ex.steps ?? "?"} steps, CFG ${ex.cfgScale ?? "?"}):\n  Positive: ${ex.prompt}\n  Negative: ${ex.negativePrompt || "none"}`,
+      )
+      .join("\n") || "None";
+
+  const { data, usage } = await generateJson({
+    task: "promptEnhancer",
+    prompt: "prompt_assist",
+    vars: {
+      prompt: request.prompt,
+      model_name: model?.displayName ?? request.customCheckpoint,
+      model_family: model?.modelFamily ?? request.modelFamily,
+      base_model: model?.baseModelRaw ?? "Unknown",
+      trained_words: model?.trainedWords.join(", ") || "None",
+      usage_notes: model?.usageNotes || "None",
+      recommended_settings: formatRecommendedSummary(assist.recommendedSettings),
+      examples,
+      current_positive: request.currentPositive || "None",
+      current_negative: request.currentNegative || "None",
+    },
+    schema: PromptAssistOutputSchema,
   });
   return { data, usage };
 }

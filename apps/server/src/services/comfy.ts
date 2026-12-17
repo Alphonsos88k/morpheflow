@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { ComfyGenerateRequest, LoraSpec, ServiceState, Settings } from "@morpheflow/spec";
+import type { ComfyGenerateRequest, LoraSpec, ServiceState } from "@morpheflow/spec";
 import { DESKTOP_EXE_CANDIDATES, PORTABLE_LAUNCH_SCRIPTS } from "../constants/comfy.ts";
 import {
   COMFY_GENERATE_TIMEOUT_MS as GENERATE_TIMEOUT_MS,
@@ -13,10 +13,16 @@ import { AppError } from "../lib/errors.ts";
 import { fetchJson } from "../lib/fetchJson.ts";
 import { launchDetached } from "../lib/launch.ts";
 import { fromRoot } from "../lib/paths.ts";
+import { fillWorkflow, type ComfyWorkflow } from "./comfyWorkflow.ts";
 import { getSettings } from "./settingsStore.ts";
+import {
+  findComfyVenvPython,
+  findStabilityMatrixComfy,
+  findStabilityMatrixDir,
+  getStabilityMatrixStatus,
+} from "./stabilityMatrix.ts";
 
-/** A ComfyUI workflow in API format: node ID → node. */
-export type ComfyWorkflow = Record<string, { class_type: string; inputs: Record<string, unknown> }>;
+export { fillWorkflow, splitBreakChunks, type ComfyWorkflow } from "./comfyWorkflow.ts";
 
 interface ComfyImageRef {
   filename: string;
@@ -24,11 +30,17 @@ interface ComfyImageRef {
   type: string;
 }
 
-type ComfyHistory = Record<string, { outputs: Record<string, { images?: ComfyImageRef[] }> }>;
+interface ComfyHistoryEntry {
+  outputs: Record<string, { images?: ComfyImageRef[] }>;
+  status?: { status_str?: string; messages?: [string, Record<string, unknown>][] };
+}
+
+type ComfyHistory = Record<string, ComfyHistoryEntry>;
 
 let launchedAt = 0;
 
 const baseUrl = () => getSettings().comfy.url.replace(/\/$/, "");
+const normalizeRel = (p: string): string => p.replaceAll("\\", "/").toLowerCase();
 
 /**
  * Checks whether ComfyUI is reachable right now.
@@ -51,217 +63,158 @@ interface LaunchPlan {
 }
 
 /**
- * Works out how to start ComfyUI, in order:
- * 1. the launch command from Settings,
- * 2. a portable install's run_*.bat in the ComfyUI folder,
- * 3. a git install's main.py in the ComfyUI folder,
- * 4. the ComfyUI Desktop app in its default location.
- * @returns The plan, or null if no ComfyUI install was found.
+ * Works out how to start ComfyUI: Settings launch command, Stability Matrix ComfyUI,
+ * configured working folder (portable script, venv, or git main.py), or Desktop exe.
+ * @returns The launch plan, or null if no ComfyUI install was found.
  */
 export function findComfyLaunch(): LaunchPlan | null {
-  const { launchCommand, workingDir } = getSettings().comfy;
+  const { launchCommand, workingDir, stabilityMatrixEnabled, stabilityMatrixDir } =
+    getSettings().comfy;
   if (launchCommand) return { command: launchCommand, cwd: workingDir };
+  if (stabilityMatrixEnabled) {
+    const smDir = findStabilityMatrixDir(stabilityMatrixDir);
+    const smComfy = smDir ? findStabilityMatrixComfy(smDir) : null;
+    if (smComfy) return { command: smComfy.launchCommand, cwd: smComfy.workingDir };
+  }
   if (workingDir) {
     const script = PORTABLE_LAUNCH_SCRIPTS.find((s) => fs.existsSync(path.join(workingDir, s)));
     if (script) return { command: script, cwd: workingDir };
-    if (fs.existsSync(path.join(workingDir, "main.py")))
-      return { command: "python main.py", cwd: workingDir };
+    if (fs.existsSync(path.join(workingDir, "main.py"))) {
+      const venvPy = findComfyVenvPython(workingDir);
+      return { command: venvPy ? `"${venvPy}" main.py` : "python main.py", cwd: workingDir };
+    }
   }
   const desktop = DESKTOP_EXE_CANDIDATES.find((exe) => fs.existsSync(exe));
   return desktop ? { command: `"${desktop}"`, cwd: path.dirname(desktop) } : null;
 }
 
-/** Starts ComfyUI (see `findComfyLaunch`), unless it's already running. */
+/**
+ * Starts ComfyUI (see `findComfyLaunch`), unless it's already running or starting.
+ * @throws AppError when no ComfyUI installation is found.
+ */
 export async function launchComfy(): Promise<void> {
-  if ((await comfyStatus()) !== "down") return; // up, or already starting: never launch twice
+  if ((await comfyStatus()) !== "down") return;
   const plan = findComfyLaunch();
   if (!plan) {
     throw new AppError(
-      "No ComfyUI install found. Install ComfyUI (portable or Desktop), then set its folder in Settings → ComfyUI.",
+      "No ComfyUI install found. Install ComfyUI (or enable Stability Matrix in Settings → ComfyUI).",
     );
   }
   launchDetached(plan.command, [], plan.cwd);
   launchedAt = Date.now();
 }
 
+function dedupeBySlash(primary: string[], secondary: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const name of [...secondary, ...primary]) {
+    const key = normalizeRel(name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
+}
+
 /**
- * Installed LoRA filenames from ComfyUI's `LoraLoader` node info.
- * @returns Array of LoRA filenames, or empty when ComfyUI is unreachable or malformed.
+ * Installed LoRA filenames from ComfyUI's `LoraLoader` node info, merged with Stability Matrix LoRAs.
+ * @returns Deduplicated array of LoRA filenames.
  */
 export async function listComfyLoras(): Promise<string[]> {
+  const custom = getStabilityMatrixStatus(false).loras.map((l) => l.fileName);
   try {
     const info = await fetchJson<
       Record<string, { input?: { required?: { lora_name?: [unknown[]] } } }>
     >(`${baseUrl()}/object_info/LoraLoader`, {}, HEALTH_CHECK_TIMEOUT_MS);
     const list = info.LoraLoader?.input?.required?.lora_name?.[0];
+    const live = Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
+    return dedupeBySlash(custom, live);
+  } catch {
+    return custom;
+  }
+}
+
+async function listLiveCheckpoints(): Promise<string[]> {
+  try {
+    const info = await fetchJson<
+      Record<string, { input?: { required?: { ckpt_name?: [unknown[]] } } }>
+    >(`${baseUrl()}/object_info/CheckpointLoaderSimple`, {}, HEALTH_CHECK_TIMEOUT_MS);
+    const list = info.CheckpointLoaderSimple?.input?.required?.ckpt_name?.[0];
     return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
   } catch {
     return [];
   }
 }
 
-/** Checkpoint to use: the one in Settings, or the first one ComfyUI has installed. */
-async function pickCheckpoint(): Promise<string> {
-  const configured = getSettings().comfy.checkpoint;
-  if (configured) return configured;
-  const info = await fetchJson<
-    Record<string, { input?: { required?: { ckpt_name?: [string[]] } } }>
-  >(`${baseUrl()}/object_info/CheckpointLoaderSimple`);
-  const first = info.CheckpointLoaderSimple?.input?.required?.ckpt_name?.[0]?.[0];
+async function pickCheckpoint(override?: string): Promise<string> {
+  const customCheckpoints = getStabilityMatrixStatus(false).checkpoints.map((c) => c.fileName);
+  const chosen = override?.trim() || getSettings().comfy.checkpoint || customCheckpoints[0] || "";
+  const live = await listLiveCheckpoints();
+  if (chosen) return live.find((item) => normalizeRel(item) === normalizeRel(chosen)) ?? chosen;
+  const first = live[0];
   if (!first) throw new AppError("ComfyUI has no checkpoints installed.");
   return first;
 }
 
-/**
- * Loads the workflow template and fills in prompts, seed, checkpoint, and LoRAs.
- * @param request - Positive/negative prompt text and LoRA selections.
- */
+async function resolveLoraNames(loras: LoraSpec[]): Promise<LoraSpec[]> {
+  if (loras.length === 0) return loras;
+  const available = await listComfyLoras();
+  const byKey = new Map(available.map((name) => [normalizeRel(name), name]));
+  return loras.map((l) => ({ ...l, name: byKey.get(normalizeRel(l.name)) ?? l.name }));
+}
+
 async function buildWorkflow(request: ComfyGenerateRequest): Promise<ComfyWorkflow> {
   const { workflowTemplate, nodeMap } = getSettings().comfy;
   const template = JSON.parse(fs.readFileSync(fromRoot(workflowTemplate), "utf8")) as ComfyWorkflow;
   return fillWorkflow(template, nodeMap, {
     positive: request.positive,
     negative: request.negative,
-    loras: request.loras,
+    loras: await resolveLoraNames(request.loras),
     seed: Math.floor(Math.random() * 2 ** 32),
-    checkpoint: await pickCheckpoint(),
+    checkpoint: await pickCheckpoint(request.checkpoint),
   });
 }
 
-/**
- * Splits a prompt on standalone `BREAK` keywords into separate conditioning chunks (designs.md §3.5),
- * trimming stray separator punctuation between consecutive `BREAK` tokens.
- * @param prompt - Positive prompt text.
- * @returns Non-empty prompt chunks.
- */
-export function splitBreakChunks(prompt: string): string[] {
-  return prompt
-    .split(/\s*\bBREAK\b\s*/)
-    .map((chunk) => chunk.replace(/^[,;\s]+|[,;\s]+$/g, ""))
-    .filter(Boolean);
-}
-
-/** Returns a mapped node's `inputs` object or throws a clear Settings error. */
-function getNodeInputs(workflow: ComfyWorkflow, id: string): Record<string, unknown> {
-  const found = workflow[id];
-  if (!found) {
-    throw new AppError(
-      `Workflow template has no node "${id}" (check Settings → ComfyUI node map).`,
-    );
-  }
-  return found.inputs;
-}
-
-/** Chains `LoraLoader` nodes after the checkpoint so positive/negative encoders and sampler use them. */
-function injectLoras(
-  workflow: ComfyWorkflow,
-  nodeMap: Settings["comfy"]["nodeMap"],
-  loras: LoraSpec[],
-): void {
-  const active = loras.filter((l) => l.strength > 0);
-  if (active.length === 0) return;
-  let modelRef: [string, number] = [nodeMap.checkpoint, 0];
-  let clipRef: [string, number] = [nodeMap.checkpoint, 1];
-  active.forEach((lora, i) => {
-    const id = `lora_${i + 1}`;
-    workflow[id] = {
-      class_type: "LoraLoader",
-      inputs: {
-        lora_name: lora.name,
-        strength_model: lora.strength,
-        strength_clip: lora.strength,
-        model: modelRef,
-        clip: clipRef,
-      },
-    };
-    modelRef = [id, 0];
-    clipRef = [id, 1];
-  });
-  getNodeInputs(workflow, nodeMap.sampler).model = modelRef;
-  getNodeInputs(workflow, nodeMap.positive).clip = clipRef;
-  getNodeInputs(workflow, nodeMap.negative).clip = clipRef;
-}
-
-/** Encodes `BREAK` segments into separate `CLIPTextEncode` nodes chained via `ConditioningConcat`. */
-function applyPositiveChunks(
-  workflow: ComfyWorkflow,
-  nodeMap: Settings["comfy"]["nodeMap"],
-  positive: string,
-): void {
-  const chunks = splitBreakChunks(positive);
-  const positiveInputs = getNodeInputs(workflow, nodeMap.positive);
-  if (chunks.length <= 1) {
-    positiveInputs.text = chunks[0] ?? "";
-    return;
-  }
-  positiveInputs.text = chunks[0];
-  const clipInput = positiveInputs.clip ?? [nodeMap.checkpoint, 1];
-  let prevCond: [string, number] = [nodeMap.positive, 0];
-  for (let i = 1; i < chunks.length; i++) {
-    const encId = `break_pos_${i}`;
-    const concatId = `break_concat_${i}`;
-    workflow[encId] = {
-      class_type: "CLIPTextEncode",
-      inputs: { text: chunks[i], clip: clipInput },
-    };
-    workflow[concatId] = {
-      class_type: "ConditioningConcat",
-      inputs: { conditioning_to: prevCond, conditioning_from: [encId, 0] },
-    };
-    prevCond = [concatId, 0];
-  }
-  getNodeInputs(workflow, nodeMap.sampler).positive = prevCond;
-}
-
-/**
- * Returns a copy of a workflow template with prompts, seed, checkpoint, LoRAs, and BREAK chunks wired up.
- * @param template - API-format workflow (not modified).
- * @param nodeMap - Which node IDs hold each value (Settings → ComfyUI).
- * @param values - What to put in them.
- * @returns Populated workflow ready for `POST /prompt`.
- * @throws AppError when the template lacks a mapped node.
- */
-export function fillWorkflow(
-  template: ComfyWorkflow,
-  nodeMap: Settings["comfy"]["nodeMap"],
-  values: {
-    positive: string;
-    negative: string;
-    seed: number;
-    checkpoint: string;
-    loras?: LoraSpec[];
-  },
-): ComfyWorkflow {
-  const workflow = structuredClone(template);
-  getNodeInputs(workflow, nodeMap.negative).text = values.negative;
-  getNodeInputs(workflow, nodeMap.sampler).seed = values.seed;
-  getNodeInputs(workflow, nodeMap.checkpoint).ckpt_name = values.checkpoint;
-  injectLoras(workflow, nodeMap, values.loras ?? []);
-  applyPositiveChunks(workflow, nodeMap, values.positive);
-  return workflow;
+function readComfyHistoryError(entry: ComfyHistoryEntry): string {
+  const errMsg = entry.status?.messages?.find(([kind]) => kind === "execution_error")?.[1];
+  const node = typeof errMsg?.node_type === "string" ? `${errMsg.node_type}: ` : "";
+  const detail =
+    typeof errMsg?.exception_message === "string" ? errMsg.exception_message.trim() : "";
+  return detail ? `ComfyUI failed (${node}${detail})` : "ComfyUI workflow execution failed.";
 }
 
 /**
  * Queues one generation and waits for it to finish.
- * @param request - Positive/negative prompt text and LoRA selections.
+ * @param request - Positive/negative prompt text, LoRA selections, and checkpoint override.
  * @returns Backend URLs of the generated images.
+ * @throws AppError when ComfyUI is down, rejects the prompt, fails execution, or times out.
  */
 export async function generateImages(request: ComfyGenerateRequest): Promise<string[]> {
   if ((await comfyStatus()) !== "up") throw new AppError("ComfyUI isn't running.", 503);
   const workflow = await buildWorkflow(request);
-  const { prompt_id } = await fetchJson<{ prompt_id: string }>(`${baseUrl()}/prompt`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt: workflow, client_id: randomUUID() }),
-  });
+  let queued: { prompt_id: string };
+  try {
+    queued = await fetchJson<{ prompt_id: string }>(`${baseUrl()}/prompt`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: workflow, client_id: randomUUID() }),
+    });
+  } catch (err) {
+    throw new AppError(
+      `ComfyUI rejected the workflow: ${err instanceof Error ? err.message : String(err)}`,
+      400,
+    );
+  }
 
   const deadline = Date.now() + GENERATE_TIMEOUT_MS;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-    const history = await fetchJson<ComfyHistory>(`${baseUrl()}/history/${prompt_id}`);
-    const entry = history[prompt_id];
+    const history = await fetchJson<ComfyHistory>(`${baseUrl()}/history/${queued.prompt_id}`);
+    const entry = history[queued.prompt_id];
     if (!entry) continue;
+    if (entry.status?.status_str === "error") throw new AppError(readComfyHistoryError(entry), 502);
     const images = Object.values(entry.outputs).flatMap((out) => out.images ?? []);
+    if (images.length === 0) throw new AppError("ComfyUI finished without output images.", 502);
     return images.map((img) => `/api/comfy/view?${new URLSearchParams({ ...img })}`);
   }
   throw new AppError("ComfyUI took longer than 5 minutes.", 504);
@@ -273,5 +226,9 @@ export async function generateImages(request: ComfyGenerateRequest): Promise<str
  * @returns Upstream HTTP response stream from ComfyUI.
  */
 export async function fetchComfyImage(query: string): Promise<Response> {
-  return fetch(`${baseUrl()}/view?${query}`);
+  try {
+    return await fetch(`${baseUrl()}/view?${query}`, { signal: AbortSignal.timeout(15_000) });
+  } catch {
+    throw new AppError("Couldn't reach ComfyUI to load image.", 502);
+  }
 }
