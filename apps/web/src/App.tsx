@@ -12,11 +12,13 @@ import { useAutosave } from "./features/session/useAutosave.ts";
 import { SettingsPanel } from "./features/settings/SettingsPanel.tsx";
 import { SetupCards } from "./features/setup/SetupCards.tsx";
 import { StepView } from "./features/steps/StepView.tsx";
+import { useCustomModelStore } from "./stores/customModelStore.ts";
 import { startServicePolling } from "./stores/serviceStore.ts";
 import { useSettingsStore } from "./stores/settingsStore.ts";
 import { startSetupChecks, useSetupStore } from "./stores/setupStore.ts";
 import { useUiStore } from "./stores/uiStore.ts";
 
+/** Root application layout uniting navigation, step editor, modals, setup checks, and status bar. */
 export function App() {
   const commands = useCommands();
   const modalOpen = useUiStore((s) => s.paletteOpen || s.settingsOpen);
@@ -25,12 +27,33 @@ export function App() {
 
   useEffect(() => {
     void useSettingsStore.getState().load();
+    void useCustomModelStore.getState().load();
     const stopWatching = watchServices();
     const stopPolling = startServicePolling();
     const stopSetupChecks = startSetupChecks();
-    // Paths may have changed in Settings: look again right away.
     const stopSettingsWatch = useSettingsStore.subscribe((s, prev) => {
-      if (prev.settings && s.settings !== prev.settings) void useSetupStore.getState().check();
+      if (!prev.settings || !s.settings || s.settings === prev.settings) return;
+      const smChanged =
+        s.settings.comfy.stabilityMatrixEnabled !== prev.settings.comfy.stabilityMatrixEnabled ||
+        s.settings.comfy.stabilityMatrixDir !== prev.settings.comfy.stabilityMatrixDir;
+      const pathsChanged =
+        smChanged ||
+        s.settings.comfy.workingDir !== prev.settings.comfy.workingDir ||
+        s.settings.comfy.launchCommand !== prev.settings.comfy.launchCommand ||
+        s.settings.blender.exePath !== prev.settings.blender.exePath ||
+        s.settings.app.updateCheck !== prev.settings.app.updateCheck;
+      if (pathsChanged) void useSetupStore.getState().check();
+      const alreadySyncedDir = useCustomModelStore.getState().detectedDir;
+      if (
+        smChanged &&
+        !(
+          s.settings.comfy.stabilityMatrixEnabled &&
+          alreadySyncedDir &&
+          s.settings.comfy.stabilityMatrixDir === alreadySyncedDir
+        )
+      ) {
+        void useCustomModelStore.getState().load(true);
+      }
     });
     return () => {
       stopWatching();

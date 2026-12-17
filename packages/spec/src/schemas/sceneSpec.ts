@@ -17,6 +17,8 @@ export const SceneSpecSchema = z.object({
   id: z.string(),
   prompt: z.string(),
   modelFamily: z.enum(MODEL_FAMILIES).default("SDXL"),
+  /** Custom or distilled checkpoint filename when using 3rd-party model discovery (e.g. Stability Matrix). */
+  customCheckpoint: z.string().optional(),
   subject: z.string().optional(),
   style: z.object({ label: z.string(), rules: z.array(z.string()).default([]) }).optional(),
   environment: z.string().optional(),

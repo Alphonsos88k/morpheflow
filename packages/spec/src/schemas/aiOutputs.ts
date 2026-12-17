@@ -60,3 +60,19 @@ export const ComfySuggestorOutputSchema = z.object({
   warnings: z.array(z.string()).default([]),
 });
 export type ComfySuggestorOutput = z.infer<typeof ComfySuggestorOutputSchema>;
+
+/** prompt_assist.md */
+export const PromptAssistOutputSchema = z.object({
+  positive: z.string().trim().min(1),
+  negative: z.string(),
+  recommended: z
+    .object({
+      sampler: z.string().nullish(),
+      steps: z.number().int().positive().max(200).nullish(),
+      cfgScale: z.number().positive().max(30).nullish(),
+      notes: z.array(z.string()).max(6).default([]),
+    })
+    .default({ notes: [] }),
+});
+/** Validated AI Prompt Assist JSON payload. */
+export type PromptAssistOutput = z.infer<typeof PromptAssistOutputSchema>;

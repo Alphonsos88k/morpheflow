@@ -1,5 +1,10 @@
 import type { Provider } from "../constants/providers.ts";
-import type { ClarifyOutput, EnhanceOutput, SuggestionsOutput } from "../schemas/aiOutputs.ts";
+import type {
+  ClarifyOutput,
+  EnhanceOutput,
+  PromptAssistOutput,
+  SuggestionsOutput,
+} from "../schemas/aiOutputs.ts";
 import type { UsageEntry } from "./cost.ts";
 import type { ActiveModel, ModelRefreshStatus } from "./models.ts";
 
@@ -45,6 +50,12 @@ export interface BuildPlanResponse {
 /** Response from POST /api/workflow/suggestions. */
 export interface SuggestionsResponse {
   data: SuggestionsOutput;
+  usage: UsageEntry[];
+}
+
+/** Response from POST /api/workflow/prompt-assist. */
+export interface PromptAssistResponse {
+  data: PromptAssistOutput;
   usage: UsageEntry[];
 }
 

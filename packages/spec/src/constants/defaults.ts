@@ -42,6 +42,9 @@ export const DEFAULT_SETTINGS: Settings = {
     nodeMap: { positive: "6", negative: "7", sampler: "3", checkpoint: "4" },
     checkpoint: "",
     detectedVersion: "",
+    stabilityMatrixEnabled: false,
+    stabilityMatrixDir: "",
+    promptAssistEnabled: false,
   },
   blender: {
     exePath: "",

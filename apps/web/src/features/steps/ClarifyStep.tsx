@@ -7,6 +7,7 @@ import { isTypingTarget } from "../../hooks/useKeybind.ts";
 import { useSessionStore } from "../../stores/sessionStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { confirmClarifyAndContinue, isRunning, runClarifyStep } from "../run/runPipeline.ts";
+import { CustomModelPicker, useCustomModelState } from "./CustomModelPicker.tsx";
 
 interface QuestionCardProps {
   index: number;
@@ -78,6 +79,7 @@ function QuestionCard({
 /** Step 2: 3–5 plain-language Q&As + creative twist chips before generating prompts. */
 export function ClarifyStep() {
   const { session, updateScene, setClarifyAnswer } = useSessionStore();
+  const { customMode, activeCustom } = useCustomModelState();
   const modalOpen = useUiStore((s) => s.paletteOpen || s.settingsOpen);
   const { status } = session.steps.clarify;
   const busy = isRunning(session.steps);
@@ -126,8 +128,14 @@ export function ClarifyStep() {
         <div className="flex flex-wrap items-center gap-2">
           <Select<ModelFamily>
             ariaLabel="Target image model family"
-            value={session.scene.modelFamily}
+            value={activeCustom?.modelFamily ?? session.scene.modelFamily}
             options={MODEL_FAMILIES}
+            disabled={customMode}
+            title={
+              customMode
+                ? "Base model family is locked to your selected Stability Matrix model"
+                : undefined
+            }
             onChange={(modelFamily) => updateScene({ modelFamily }, "prompt")}
           />
           <Button
@@ -149,6 +157,7 @@ export function ClarifyStep() {
         </div>
       }
     >
+      <CustomModelPicker fromStep="clarify" />
       {status === "outdated" && (
         <p className="text-xs text-warn">The prompt changed since these questions were asked.</p>
       )}

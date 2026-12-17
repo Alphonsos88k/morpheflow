@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SYSTEM_PROMPT_NAMES } from "../constants/systemPrompts.ts";
 import { expandIncludes, fillTemplate, loadSystemPrompt } from "./systemPrompts.ts";
 
 describe("fillTemplate", () => {
@@ -20,6 +21,27 @@ describe("loadSystemPrompt", () => {
     const prompt = loadSystemPrompt("blender_agent");
     expect(prompt).toContain("Low poly");
     expect(prompt).not.toContain("{{>");
+  });
+
+  it("loads prompt_assist with all expected variables", () => {
+    const prompt = loadSystemPrompt("prompt_assist", {
+      prompt: "cozy lantern shop",
+      model_name: "Hassaku XL",
+      model_family: "Illustrious",
+      base_model: "Illustrious",
+      trained_words: "anime",
+      usage_notes: "Euler a",
+      recommended_settings: "Sampler: Euler a · Steps: 28",
+      examples: "None",
+      current_positive: "None",
+      current_negative: "None",
+    });
+    expect(prompt).toContain("Hassaku XL");
+    expect(prompt).toContain("Illustrious");
+  });
+
+  it("covers all registered system prompt files", () => {
+    expect(SYSTEM_PROMPT_NAMES).toContain("prompt_assist");
   });
 });
 

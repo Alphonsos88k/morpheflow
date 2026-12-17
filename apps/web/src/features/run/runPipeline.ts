@@ -6,6 +6,7 @@ import type {
   Session,
 } from "@morpheflow/spec";
 import { api } from "../../lib/api.ts";
+import { resolveActiveCustomModel, syncActiveCustomModel } from "../../stores/customModelStore.ts";
 import { useSessionStore } from "../../stores/sessionStore.ts";
 import { isBlenderRunning, runBuildStep } from "./blenderRun.ts";
 import { reportAiFailure, reportServiceFailure, skipStep } from "./runErrors.ts";
@@ -23,6 +24,7 @@ const store = () => useSessionStore.getState();
 
 /** Step 2: asks Clarify Q&As and twist suggestions for the raw prompt. */
 export async function runClarifyStep(): Promise<void> {
+  syncActiveCustomModel();
   const { session, setStepStatus, setResults, addUsage } = store();
   if (!session.scene.prompt.trim()) return;
   const sessionId = session.id;
@@ -53,6 +55,7 @@ export async function runClarifyStep(): Promise<void> {
 
 /** Step 3: writes an image-generation prompt and Scene Spec summary from idea + answers. */
 export async function runEnhanceStep(): Promise<void> {
+  syncActiveCustomModel();
   const { session, setStepStatus, updateScene, addUsage } = store();
   if (!session.scene.prompt.trim()) return;
   const sessionId = session.id;
@@ -102,16 +105,19 @@ export async function runEnhanceStep(): Promise<void> {
 
 /** Step 4: generates ComfyUI concept images using the enhanced prompt (or raw prompt fallback). */
 export async function runComfyStep(): Promise<void> {
+  syncActiveCustomModel();
   const { session, setStepStatus, setResults } = store();
   const positive = session.scene.comfy?.positive.trim() || session.scene.prompt;
   if (!positive.trim()) return;
   const sessionId = session.id;
   setStepStatus("comfy", "running");
   try {
+    const checkpoint = resolveActiveCustomModel(session.scene.customCheckpoint)?.fileName;
     const res = await api.post<ComfyGenerateResponse>("/comfy/generate", {
       positive,
       negative: session.scene.comfy?.negative ?? "",
       loras: session.scene.comfy?.loras ?? [],
+      checkpoint,
     });
     if (store().session.id !== sessionId) return;
     setResults({ comfyImages: res.images });

@@ -58,14 +58,15 @@
       "checkpoint": "4"
     },
     "checkpoint": "",
-    "detectedVersion": ""
+    "detectedVersion": "",
+    "stabilityMatrixEnabled": false,
+    "stabilityMatrixDir": "",
+    "promptAssistEnabled": false
   },
   "blender": {
     "exePath": "",
     "mcpCommand": "uvx",
-    "mcpArgs": [
-      "blender-mcp"
-    ],
+    "mcpArgs": ["blender-mcp"],
     "host": "localhost",
     "port": 9876,
     "stepBudget": 12,

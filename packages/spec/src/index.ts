@@ -8,6 +8,7 @@ export * from "./schemas/sceneSpec.ts";
 export * from "./schemas/session.ts";
 export * from "./schemas/settings.ts";
 export * from "./types/api.ts";
+export * from "./types/comfy.ts";
 export * from "./types/cost.ts";
 export * from "./types/models.ts";
 export * from "./types/setup.ts";

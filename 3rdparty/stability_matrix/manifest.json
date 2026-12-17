@@ -1,0 +1,22 @@
+{
+  "id": "stability_matrix",
+  "name": "Stability Matrix",
+  "defaultDirNames": ["AI/StabilityMatrix", "StabilityMatrix"],
+  "comfyPackageSubdir": "Data/Packages/ComfyUI",
+  "modelSubdirs": {
+    "checkpoints": ["Data/Models/StableDiffusion", "Data/Models/DiffusionModels"],
+    "loras": ["Data/Models/Lora", "Data/Models/LyCORIS"]
+  },
+  "modelExtensions": [".safetensors", ".ckpt", ".gguf"],
+  "sidecarExtensions": [".cm-info.json", ".civitai.info", ".json"],
+  "previewExtensions": [
+    ".preview.jpeg",
+    ".preview.png",
+    ".preview.webp",
+    ".jpeg",
+    ".jpg",
+    ".png",
+    ".webp",
+    ".thumb.jpg"
+  ]
+}
